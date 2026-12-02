@@ -1,4 +1,4 @@
-"""HTTP transport that keeps provider credentials on their intended origin."""
+"""Same-origin provider HTTP transport."""
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -11,7 +11,7 @@ def _origin(url):
 
 
 class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
-    """Reject cross-origin redirects before sending any follow-up request."""
+    """Prevent credentials crossing redirect origins."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if _origin(req.full_url) != _origin(newurl):
@@ -20,5 +20,4 @@ class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def urlopen(request, timeout):
-    """Open a provider request with a per-call redirect policy."""
     return urllib.request.build_opener(_SameOriginRedirect()).open(request, timeout=timeout)
