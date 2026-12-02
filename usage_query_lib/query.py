@@ -1779,15 +1779,20 @@ def _jwt_expiry(token):
         return None
 
 
-def _codex_auth():
-    """Codex's stored credentials, or ProviderNotConfigured when this machine
-    has no Codex install to read."""
+def _codex_auth(previous=None):
+    """Read credentials; reject a different account from the supplied snapshot."""
     _require_configured("Codex", CODEX_AUTH)
     with open(CODEX_AUTH, encoding="utf-8") as f:
         full = json.load(f)
     if not isinstance(full, dict):
         raise RuntimeError(f"Codex {CODEX_AUTH} is not a JSON object")
+    if previous is not None and _codex_account(previous) != _codex_account(full):
+        raise RuntimeError("the Codex account changed during the reading")
     return full
+
+
+def _codex_account(full):
+    return (full.get("tokens") or {}).get("account_id") or None
 
 
 def _persist_codex_cred(full, resp):
@@ -1797,6 +1802,7 @@ def _persist_codex_cred(full, resp):
     refresh — ours or its own — fails; codex reads this file as its source of
     truth, and it stamps last_refresh alongside the tokens, so we do too.
     tempfile + os.replace, so a concurrent codex never reads a torn file."""
+    _codex_auth(full)
     tokens = full.setdefault("tokens", {})
     for field in ("id_token", "access_token", "refresh_token"):
         if resp.get(field):
@@ -1834,7 +1840,7 @@ def _codex_refresh(full):
     lock = CODEX_AUTH + ".usage-query.lock"
     with _exclusive_lock(lock, "Codex refresh"), _lock_heartbeat(lock):
         sent = (full.get("tokens") or {}).get("access_token")
-        full = _codex_auth()
+        full = _codex_auth(full)
         access = (full.get("tokens") or {}).get("access_token")
         exp = _jwt_expiry(access or "")
         if access and access != sent and (
@@ -1967,16 +1973,12 @@ def _codex_rpc_shape(payload):
     return out
 
 
-def _codex_rate_limits():
-    """Codex ChatGPT limits, read straight from the backend with Codex's own
-    stored OAuth credentials — no `codex` process is started (see the module
-    docstring for why). A 401 on a token we did not just refresh is treated as
-    "stale despite its exp": refresh once, retry once, then give up.
-    """
-    full = _codex_auth()
+def _codex_rate_limits(full=None):
+    """Read limits without starting Codex; on 401 refresh and retry once if not already refreshed."""
+    full = _codex_auth() if full is None else full
     token, refreshed = _codex_access_token(full)
     url = _codex_usage_url()
-    account = (full.get("tokens") or {}).get("account_id") or ""
+    account = _codex_account(full)
     while True:
         headers = {"Authorization": f"Bearer {token}",
                    "User-Agent": CODEX_UA,
@@ -1986,6 +1988,7 @@ def _codex_rate_limits():
         try:
             shape = _codex_rpc_shape(_get_retry(url, headers))
             _codex_attach_reset_credit_detail(shape, headers)
+            _codex_auth(full)
             return shape
         except urllib.error.HTTPError as e:
             if e.code == 401 and not refreshed:
@@ -2277,29 +2280,25 @@ def _banked_spend_note(name, route):
 
 
 def query_codex():
-    """Normalized Codex quota windows, with fresh-cache and stale fallback.
-
-    A failed live fetch serves the last cached payload however stale, tagged
-    with '_stale_age' (seconds) and '_stale_error' (the failure, as
-    '<ExceptionType>: <message>', the form `errors` uses); raises if none.
-    A machine with no Codex credentials raises ProviderNotConfigured before
-    the cache is read, so a removed install's leftover cache never reports."""
-    _require_configured("Codex", CODEX_AUTH)
-    try:
-        account = _codex_auth()["tokens"]["account_id"]
-    except Exception:
-        account = None
+    """Read normalized quota windows bound to one account's credential snapshot.
+    Failed fetches may serve that account's cache with _stale_age (seconds)
+    and _stale_error (type and message), but an account change aborts the read.
+    A missing install raises ProviderNotConfigured before any cache access."""
+    full = _codex_auth()
+    account = _codex_account(full)
     _, data, stale = cache_store.read(CODEX_CACHE, CODEX_CACHE_TTL, account)
     stale_age, stale_error = 0, None
     if data is None:
         try:
-            data = _codex_rate_limits()
+            data = _codex_rate_limits(full)
+            _codex_auth(full)
             _write_cache(CODEX_CACHE, data, account)
         except Exception as e:
             if stale is None:
                 raise
             data, stale_age = stale
             stale_error = f"{type(e).__name__}: {e}"
+    _codex_auth(full)
     out = _normalize_codex(data)
     if stale_age:
         out["_stale_age"] = stale_age
