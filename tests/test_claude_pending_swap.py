@@ -147,7 +147,7 @@ def test_pending_recovery_during_live_refresh_cannot_spend_shared_pair(tmp):
                 recovered.append(True)
             return answer
 
-        with mock.patch("urllib.request.urlopen", side_effect=request):
+        with mock.patch("usage_query_lib_by_path.http_transport.urlopen", side_effect=request):
             rc, raw, _, got = run_json(mod)
         assert http.calls == [], "pending recovery race spent the shared refresh token"
         assert recovered == [], "recovery callback ran during a forbidden refresh"

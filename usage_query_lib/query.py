@@ -143,7 +143,7 @@ import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
-from . import cache_store, claude_probe, claude_state, zai_schedule
+from . import cache_store, claude_probe, claude_state, http_transport, zai_schedule
 
 __version__ = "1.11.0"
 
@@ -393,7 +393,7 @@ def _recover_dur(iso, window_secs, pct):
 
 def _get(url, headers):
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+    with http_transport.urlopen(req, timeout=TIMEOUT) as r:
         return json.loads(r.read().decode("utf-8", errors="replace"))
 
 
@@ -859,7 +859,7 @@ def _claude_refresh_grant(full, cred_path, account_name, source, errors):
                  "Accept": "application/json",
                  "User-Agent": CLAUDE_UA})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        with http_transport.urlopen(req, timeout=TIMEOUT) as r:
             resp = json.loads(r.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as e:
         _claude_log_refresh(account_name, refresh, source, f"http {e.code}")
@@ -1160,7 +1160,7 @@ def _kimi_refresh(cred):
         KIMI_OAUTH_TOKEN_URL, data=body,
         headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        with http_transport.urlopen(req, timeout=TIMEOUT) as r:
             resp = json.loads(r.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as e:
         if e.code == 400:
@@ -1858,7 +1858,7 @@ def _codex_refresh_locked(full):
                  "Accept": "application/json",
                  "User-Agent": CODEX_UA})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        with http_transport.urlopen(req, timeout=TIMEOUT) as r:
             resp = json.loads(r.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as e:
         detail = ""
